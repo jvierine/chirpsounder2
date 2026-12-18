@@ -220,7 +220,7 @@ void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
             empty=0;
             if(!md.has_time_spec)throw std::runtime_error("Received samples without a timestamp");
             uint64_t index=uint64_t(md.time_spec.to_ticks(double(mode.rate)));
-            const auto* samples = data.data();
+            auto* samples = data.data();
             if (index < expected) {
                 ++health.counters().backward_packets;
                 const uint64_t overlap = expected - index;
