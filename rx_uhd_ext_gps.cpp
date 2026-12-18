@@ -228,6 +228,14 @@ void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
             if(!md.has_time_spec)throw std::runtime_error("Received samples without a timestamp");
             uint64_t index=sample_index(md.time_spec, mode.rate);
             auto* samples = data.data();
+            // UHD may round the timestamp of a fragmented UDP packet by one
+            // sample. With an established stream and no overflow/sequence
+            // error, continue the sample count across that rounding boundary.
+            const bool adjacent = index > expected ? index - expected == 1
+                                                    : expected - index == 1;
+            if (expected != global_start && adjacent && pending_overflows == 0
+                && md.error_code == uhd::rx_metadata_t::ERROR_CODE_NONE && !md.out_of_sequence)
+                index = expected;
             if (index < expected) {
                 ++health.counters().backward_packets;
                 const uint64_t overlap = expected - index;
