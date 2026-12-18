@@ -80,6 +80,8 @@ struct Config {
     /// Zero preserves full integration; otherwise stratified FFT averages/bin.
     #[serde(default)]
     spectrum_windows_per_bin: usize,
+    #[serde(default)]
+    spectrum_live: bool,
     #[serde(default = "lfm_min")]
     lfm_range_min_km: f64,
     #[serde(default = "lfm_max")]
@@ -595,6 +597,7 @@ fn spectrum(c: &Config, t: f64) -> Result<()> {
     let nfft = 8192;
     let nt = 120;
     let mut p = vec![0f32; nt * nfft];
+    let mut counts = vec![0u32; nt];
     let fft = rustfft::FftPlanner::new().plan_fft_forward(nfft);
     let window: Vec<f32> = (0..nfft)
         .map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / nfft as f64).cos()) as f32)
@@ -605,18 +608,36 @@ fn spectrum(c: &Config, t: f64) -> Result<()> {
     for b in 0..nt {
         let start = epoch_sample(t, c.sample_rate as u64)? + b as u64 * per_bin as u64;
         let batches = spectrum_batches(windows, c.spectrum_windows_per_bin, b);
-        let averaged = batches.iter().map(|(_, n)| *n).sum::<usize>();
         for (first, count) in batches {
-            let raw = read_live(&mut r, c, start + (first * nfft) as u64, count * nfft)?;
+            let first_sample = start + (first * nfft) as u64;
+            let raw = if c.spectrum_live {
+                wait(((first_sample + (count * nfft) as u64) as f64 / c.sample_rate).ceil()
+                    + c.writer_grace_s);
+                match r.read_complex32(first_sample, count * nfft, &c.channel, 0) {
+                    Ok(raw) => raw,
+                    Err(_) => continue, // Keep the missing fraction explicit in counts.
+                }
+            } else {
+                read_live(&mut r, c, first_sample, count * nfft)?
+            };
             for z in raw.chunks_exact(nfft) {
                 for k in 0..nfft {
                     buf[k] = z[k] * window[k]
                 }
                 fft.process(&mut buf);
+                counts[b] += 1;
                 for k in 0..nfft {
-                    p[b * nfft + (k + nfft / 2) % nfft] += buf[k].norm_sqr() / averaged as f32;
+                    p[b * nfft + (k + nfft / 2) % nfft] += buf[k].norm_sqr();
                 }
             }
+        }
+    }
+    ensure!(counts.iter().any(|&n| n > 0), "no readable FFT windows in spectrum minute");
+    for (row, &n) in p.chunks_exact_mut(nfft).zip(&counts) {
+        if n == 0 {
+            row.fill(f32::NAN);
+        } else {
+            row.iter_mut().for_each(|v| *v /= n as f32);
         }
     }
     let path = output(c, &format!("rf_spectrum-{}-ch0", c.station), t)?;
@@ -639,6 +660,7 @@ fn spectrum(c: &Config, t: f64) -> Result<()> {
         h.new_dataset_builder()
             .with_data(&times)
             .create("time_unix")?;
+        h.new_dataset_builder().with_data(&counts).create("fft_windows_per_bin")?;
         dataset(&h, "minute_start_unix", t)?;
         dataset(&h, "minute_end_unix", t + 60.)?;
         dataset(&h, "available_windows_per_half_second", windows as f64)?;
@@ -795,7 +817,7 @@ fn main() -> Result<()> {
     let mut t = start.unwrap_or_else(|| {
         let current = schedule_offset + ((now() - schedule_offset) / interval).floor() * interval;
         if task == "spectrum" {
-            current - 60.
+            if c.spectrum_live { current + 60. } else { current - 60. }
         } else if now() - current < 120. {
             current
         } else {
