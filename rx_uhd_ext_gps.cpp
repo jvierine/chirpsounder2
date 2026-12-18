@@ -212,16 +212,24 @@ void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
              <<" start_unix="<<std::setprecision(16)<<start<<" uuid="<<uuid<<std::endl;
     try {
         while(!shutdown_requested.load()&&std::chrono::steady_clock::now()<end_time){
-            const size_t n=stream->recv(data.data(),data.size(),md,empty?0.2:3.1,false);
+            size_t n=stream->recv(data.data(),data.size(),md,empty?0.2:3.1,false);
             if(md.error_code==uhd::rx_metadata_t::ERROR_CODE_OVERFLOW)++pending_overflows;
             else if(md.error_code!=uhd::rx_metadata_t::ERROR_CODE_NONE&&md.error_code!=uhd::rx_metadata_t::ERROR_CODE_TIMEOUT)
                 throw std::runtime_error("UHD receive error: "+md.strerror());
             if(!n){if(++empty>100)throw std::runtime_error("No samples for 100 receive calls");continue;}
             empty=0;
             if(!md.has_time_spec)throw std::runtime_error("Received samples without a timestamp");
-            const uint64_t index=uint64_t(md.time_spec.to_ticks(double(mode.rate)));
-            if(index<expected){++health.counters().backward_packets;continue;}
-            health.observe(index,data.data(),n);
+            uint64_t index=uint64_t(md.time_spec.to_ticks(double(mode.rate)));
+            const auto* samples = data.data();
+            if (index < expected) {
+                ++health.counters().backward_packets;
+                const uint64_t overlap = expected - index;
+                if (overlap >= n) continue;
+                samples += overlap;
+                n -= overlap;
+                index = expected;
+            }
+            health.observe(index,samples,n);
             auto& c=health.counters();c.uhd_overflow_events+=pending_overflows;pending_overflows=0;
             if(index>expected){
                 if(expected==global_start && c.received_samples==n)c.startup_missing_samples+=index-expected;
@@ -230,9 +238,9 @@ void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
             }
             // Actual packet timestamps/lengths define storage. Never fill a gap
             // by writing another copy of the most recently received samples.
-            if(!write_digital_rf_or_request_shutdown(raw,index-global_start,data.data(),n,chan))break;
+            if(!write_digital_rf_or_request_shutdown(raw,index-global_start,samples,n,chan))break;
             if constexpr(std::is_same_v<T,int8_t>){
-                if(low){uint64_t first=0;decimator.process(index,data.data(),n,reduced,first);c.conversion_clips+=decimator.conversion_clips;
+                if(low){uint64_t first=0;decimator.process(index,samples,n,reduced,first);c.conversion_clips+=decimator.conversion_clips;
                     if(!reduced.empty()&&!write_digital_rf_or_request_shutdown(low,first-global_start/2,reduced.data(),reduced.size(),chan))break;}
             }
             expected=index+n;
