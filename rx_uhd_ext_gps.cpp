@@ -174,6 +174,13 @@ struct RecorderOptions {
     double peak=1.;
 };
 
+// The absolute UTC sample index exceeds the exact integer range of a double.
+static uint64_t sample_index(const uhd::time_spec_t& time, uint64_t rate)
+{
+    return uint64_t(time.get_full_secs()) * rate
+           + uint64_t(std::llround(time.get_frac_secs() * double(rate)));
+}
+
 template<class T>
 void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
                     uhd::time_spec_t pps,std::chrono::steady_clock::time_point end_time,
@@ -187,7 +194,7 @@ void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
     if(mode.eight_bit)args.args["peak"]=std::to_string(options.peak);
     auto stream=usrp->get_rx_stream(args);
     const double start=pps.get_real_secs()+2.;
-    const uint64_t global_start=uint64_t(uhd::time_spec_t(start).to_ticks(double(mode.rate)));
+    const uint64_t global_start=sample_index(uhd::time_spec_t(start), mode.rate);
     auto writer=[&](const std::string& root,hid_t type,uint64_t rate,uint64_t first){
         const auto path=root+"/ch"+std::to_string(chan);
         std::filesystem::create_directories(path);
@@ -219,7 +226,7 @@ void record_channel(size_t chan,const std::string& outdir,multi_usrp::sptr usrp,
             if(!n){if(++empty>100)throw std::runtime_error("No samples for 100 receive calls");continue;}
             empty=0;
             if(!md.has_time_spec)throw std::runtime_error("Received samples without a timestamp");
-            uint64_t index=uint64_t(md.time_spec.to_ticks(double(mode.rate)));
+            uint64_t index=sample_index(md.time_spec, mode.rate);
             auto* samples = data.data();
             if (index < expected) {
                 ++health.counters().backward_packets;
