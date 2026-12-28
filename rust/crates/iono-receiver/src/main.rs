@@ -82,6 +82,9 @@ struct Config {
     spectrum_windows_per_bin: usize,
     #[serde(default)]
     spectrum_live: bool,
+    /// Keep the same per-minute profile as iono-plots without storing 120 rows.
+    #[serde(default)]
+    spectrum_minute_average: bool,
     #[serde(default = "lfm_min")]
     lfm_range_min_km: f64,
     #[serde(default = "lfm_max")]
@@ -640,26 +643,53 @@ fn spectrum(c: &Config, t: f64) -> Result<()> {
             row.iter_mut().for_each(|v| *v /= n as f32);
         }
     }
+    let (output_rows, spacing) = if c.spectrum_minute_average {
+        // Match the browser catalogue's mean over valid half-second powers.
+        let mut mean = vec![f32::NAN; nfft];
+        for (j, cell) in mean.iter_mut().enumerate() {
+            let mut sum = 0f64;
+            let mut count = 0;
+            for row in p.chunks_exact(nfft) {
+                if row[j].is_finite() && row[j] > 0. {
+                    sum += row[j] as f64;
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                *cell = (sum / count as f64) as f32;
+            }
+        }
+        p = mean;
+        (1, 60.)
+    } else {
+        (nt, 0.5)
+    };
     let path = output(c, &format!("rf_spectrum-{}-ch0", c.station), t)?;
     let tmp = path.with_extension("h5.partial");
     {
         let h = File::create(&tmp)?;
         iono_core::receiver_timing::write_metadata(&h)?;
         h.new_dataset::<f32>()
-            .shape([nt, nfft])
+            .shape([output_rows, nfft])
             .deflate(3)
             .create("power")?
             .write_raw(&p)?;
         let freq: Vec<_> = (0..nfft)
             .map(|i| c.center_freq + (i as f64 - nfft as f64 / 2.) * c.sample_rate / nfft as f64)
             .collect();
-        let times: Vec<_> = (0..nt).map(|b| t + (b as f64 + 0.5) * 0.5).collect();
+        let times: Vec<_> = (0..output_rows).map(|b| t + (b as f64 + 0.5) * spacing).collect();
         h.new_dataset_builder()
             .with_data(&freq)
             .create("frequency_hz")?;
         h.new_dataset_builder()
             .with_data(&times)
             .create("time_unix")?;
+        if c.spectrum_minute_average {
+            h.new_dataset_builder()
+                .with_data(&counts)
+                .create("fft_windows_per_half_second")?;
+            counts = vec![counts.iter().sum()];
+        }
         h.new_dataset_builder().with_data(&counts).create("fft_windows_per_bin")?;
         dataset(&h, "minute_start_unix", t)?;
         dataset(&h, "minute_end_unix", t + 60.)?;

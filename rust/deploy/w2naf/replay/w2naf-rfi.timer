@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for new W2NAF sweeps in the voltage ring
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

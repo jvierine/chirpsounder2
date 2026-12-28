@@ -1,0 +1,14 @@
+[Unit]
+Description=W2NAF full-band spectrum and RFI background
+After=chirpsounder_w2naf.service
+PartOf=chirpsounder_w2naf.service
+[Service]
+ExecStart=%h/bin/iono-receiver-spectrum spectrum %h/.config/chirpsounder2/spectrum.json
+Restart=always
+RestartSec=10
+Nice=15
+CPUWeight=10
+MemoryMax=1500M
+LimitCORE=0
+[Install]
+WantedBy=default.target

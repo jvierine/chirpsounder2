@@ -1,0 +1,12 @@
+[Unit]
+Description=Independent W2NAF 100 kHz/s interference comparison
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/w2naf-replay
+ExecStart=%h/src/chirpsounder2/.venv/bin/python live.py
+Nice=19
+CPUWeight=1
+CPUQuota=160%
+MemoryMax=4G
+Environment=OPENBLAS_NUM_THREADS=1
+TimeoutStartSec=420
