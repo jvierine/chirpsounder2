@@ -1,0 +1,72 @@
+--- a/find_timings.py
++++ b/find_timings.py
+@@ -53,47 +53,29 @@
+     go through data files and look for unique soundings
+     """
+     data_dir = conf.output_dir
+-    # detection files have names chirp*.h5
+-
+-    if conf.realtime:
+-        this_day_dname = "%s/%s" % (conf.output_dir,
+-                                    cd.unix2dirname(time.time()))
+-        # today
+-        fl = glob.glob("%s/chirp-%s*.h5" % (this_day_dname, ch))
+-        fl.sort()
+-        # latest 100 detections
+-        if len(fl) > 500:
+-            fl = fl[(len(fl) - 500):len(fl)]
+-        if len(fl) == 0:
+-            print("no chirp detections yet")
+-            return
+-    else:
+-        # look for all in batch mode
+-        fl = glob.glob("%s/2*/chirp-%s*.h5" % (data_dir, ch))
+-        fl.sort()
+-
+-    chirp_rates = []
+-    f0 = []
+-    chirp_times = []
+-    snrs = []
+-    for f in fl:
++    # W2NAF has a single channel. Native buckets contain both chirp rates.
++    # File names sort by rate and peak index before time, so sorting the
++    # individual detections can leave the queue scanning stale data all day.
++    if not conf.realtime or conf.station_name != "W2NAF" or list(conf.channel) != [ch]:
++        raise ValueError("W2NAF live single-channel queue only")
++    now = time.time()
++    current = int(now // 900) * 900
++    parts = []
++    for start in (current - 900, current):
++        path = os.path.join(data_dir, cd.unix2dirname(start),
++                            "cdetections-W2NAF-%d.h5" % start)
+         try:
+-            h = h5py.File(f, "r")
+-            chirp_times.append(n.copy(h[("chirp_time")]))
+-            chirp_rates.append(n.copy(h[("chirp_rate")]))
+-            f0.append(n.copy(h[("f0")]))
+-            if "snr" in h.keys():
+-                snrs.append(n.copy(h[("snr")]))
+-            else:
+-                snrs.append(-1.0)
+-            h.close()
+-        except:
+-            print("Couldn't open %s" % (f))
+-
+-    chirp_times = n.array(chirp_times)
+-    chirp_rates = n.array(chirp_rates)
+-    f0 = n.array(f0)
+-    snrs = n.array(snrs)
++            with h5py.File(path, "r") as h:
++                rows = h["data"][:]
++        except FileNotFoundError:
++            continue
++        # Column 1 is the acquisition time, not the extrapolated sweep start.
++        parts.append(rows[rows[:, 1] >= now - 600])
++    if not parts or not any(len(part) for part in parts):
++        return
++    rows = n.concatenate(parts)
++    rows = rows[n.argsort(rows[:, 1], kind="stable")[-500:]]
++    chirp_times, _, f0, chirp_rates, snrs = rows.T
+
+     if conf.detection_range_filter and len(chirp_times) > 0:
+         min_range_km, max_range_km = propagation.detection_range_limits_km(conf)

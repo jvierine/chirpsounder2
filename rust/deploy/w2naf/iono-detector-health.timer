@@ -1,0 +1,8 @@
+[Unit]
+Description=Sample W2NAF detector health every five minutes
+[Timer]
+OnActiveSec=30s
+OnUnitActiveSec=5min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target

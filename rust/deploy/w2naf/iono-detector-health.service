@@ -1,0 +1,5 @@
+[Unit]
+Description=Log W2NAF detector memory and recover sustained input loss
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/chirpsounder2/detector-health.sh
